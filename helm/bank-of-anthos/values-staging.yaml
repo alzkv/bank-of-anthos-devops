@@ -1,0 +1,11 @@
+global:
+  imageRegistry: "192.168.1.168:5050/keayuo/do14_final"
+  imagePullSecrets:
+    - name: gitlab-registry-cred
+
+services:
+  frontend:
+    service:
+      type: NodePort
+      nodePort: 30080
+# no-op

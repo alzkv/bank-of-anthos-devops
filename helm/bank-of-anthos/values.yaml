@@ -1,0 +1,234 @@
+global:
+  imageRegistry: keayuo
+  imageTag: latest
+  imagePullPolicy: IfNotPresent
+  logLevel: info
+  imagePullSecrets: []
+
+config:
+  localRoutingNum: "883745000"
+  demoUsername: testuser
+  demoPassword: bankofanthos
+
+jwt:
+  create: true
+  privateKey: ${REDACTED_SECRET}
+  publicKey: ""    # helm ... --set-file jwt.publicKey=jwtRS256.key.pub
+
+persistence:
+  enabled: true
+  storageClass: ""
+  size: 1Gi
+
+services:
+  frontend:
+    image: frontend
+    team: frontend
+    tier: web
+    port: 8080
+    replicas: 1
+    needsPrivateKey: ${REDACTED_SECRET}
+    service: {type: ClusterIP, port: 80}
+    env:
+      - {name: SCHEME, value: http}
+      - name: DEFAULT_USERNAME
+        valueFrom: {configMapKeyRef: {name: demo-data-config, key: DEMO_LOGIN_USERNAME}}
+      - name: DEFAULT_PASSWORD
+        valueFrom: {configMapKeyRef: {name: demo-data-config, key: DEMO_LOGIN_PASSWORD}}
+    envFrom:
+      - configMapRef: {name: environment-config}
+      - configMapRef: {name: service-api-config}
+    probes:
+      livenessProbe:
+        httpGet: {path: /ready, port: 8080}
+        initialDelaySeconds: 60
+        periodSeconds: 15
+        timeoutSeconds: 30
+      readinessProbe:
+        httpGet: {path: /ready, port: 8080}
+        initialDelaySeconds: 10
+        periodSeconds: 5
+        timeoutSeconds: 10
+    resources:
+      limits: {cpu: 250m, memory: 128Mi}
+      requests: {cpu: 100m, memory: 64Mi}
+
+  userservice:
+    image: userservice
+    team: accounts
+    tier: backend
+    port: 8080
+    replicas: 1
+    needsPrivateKey: ${REDACTED_SECRET}
+    service: {type: ClusterIP, port: 8080}
+    env:
+      - {name: TOKEN_EXPIRY_SECONDS, value: "3600"}
+      - {name: ${REDACTED_SECRET}
+    envFrom:
+      - configMapRef: {name: environment-config}
+      - configMapRef: {name: accounts-db-config}
+    probes:
+      readinessProbe:
+        httpGet: {path: /ready, port: 8080}
+        initialDelaySeconds: 10
+        periodSeconds: 5
+        timeoutSeconds: 10
+    resources:
+      limits: {cpu: 500m, memory: 256Mi}
+      requests: {cpu: 260m, memory: 128Mi}
+
+  contacts:
+    image: contacts
+    team: accounts
+    tier: backend
+    port: 8080
+    replicas: 1
+    needsPrivateKey: ${REDACTED_SECRET}
+    service: {type: ClusterIP, port: 8080}
+    envFrom:
+      - configMapRef: {name: environment-config}
+      - configMapRef: {name: accounts-db-config}
+    probes:
+      readinessProbe:
+        httpGet: {path: /ready, port: 8080}
+        initialDelaySeconds: 10
+        periodSeconds: 5
+        timeoutSeconds: 10
+    resources:
+      limits: {cpu: 250m, memory: 128Mi}
+      requests: {cpu: 100m, memory: 64Mi}
+
+  ledgerwriter:
+    image: ledgerwriter
+    team: ledger
+    tier: backend
+    port: 8080
+    replicas: 1
+    needsPrivateKey: ${REDACTED_SECRET}
+    service: {type: ClusterIP, port: 8080}
+    env:
+      - {name: ENABLE_METRICS, value: "false"}
+      - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70.0"}
+      - name: NAMESPACE
+        valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+    envFrom:
+      - configMapRef: {name: environment-config}
+      - configMapRef: {name: service-api-config}
+      - configMapRef: {name: ledger-db-config}
+    probes:
+      readinessProbe:
+        httpGet: {path: /ready, port: 8080}
+        initialDelaySeconds: 60
+        periodSeconds: 5
+        timeoutSeconds: 10
+      startupProbe:
+        httpGet: {path: /ready, port: 8080}
+        failureThreshold: 30
+        periodSeconds: 10
+    resources:
+      limits: {cpu: 500m, memory: 512Mi}
+      requests: {cpu: 100m, memory: 256Mi}
+
+  balancereader:
+    image: balancereader
+    team: ledger
+    tier: backend
+    port: 8080
+    replicas: 1
+    needsPrivateKey: ${REDACTED_SECRET}
+    service: {type: ClusterIP, port: 8080}
+    env:
+      - {name: ENABLE_METRICS, value: "false"}
+      - {name: POLL_MS, value: "100"}
+      - {name: CACHE_SIZE, value: "1000000"}
+      - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70.0"}
+      - name: NAMESPACE
+        valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+    envFrom:
+      - configMapRef: {name: environment-config}
+      - configMapRef: {name: ledger-db-config}
+    probes:
+      livenessProbe:
+        httpGet: {path: /healthy, port: 8080}
+        initialDelaySeconds: 120
+        periodSeconds: 5
+        timeoutSeconds: 10
+      readinessProbe:
+        httpGet: {path: /ready, port: 8080}
+        initialDelaySeconds: 60
+        periodSeconds: 5
+        timeoutSeconds: 10
+      startupProbe:
+        httpGet: {path: /healthy, port: 8080}
+        failureThreshold: 30
+        periodSeconds: 10
+    resources:
+      limits: {cpu: 500m, memory: 512Mi}
+      requests: {cpu: 100m, memory: 256Mi}
+
+  transactionhistory:
+    image: transactionhistory
+    team: ledger
+    tier: backend
+    port: 8080
+    replicas: 1
+    needsPrivateKey: ${REDACTED_SECRET}
+    service: {type: ClusterIP, port: 8080}
+    env:
+      - {name: ENABLE_METRICS, value: "false"}
+      - {name: POLL_MS, value: "100"}
+      - {name: CACHE_SIZE, value: "1000"}
+      - {name: CACHE_MINUTES, value: "60"}
+      - {name: HISTORY_LIMIT, value: "100"}
+      - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70.0"}
+      - name: NAMESPACE
+        valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+    envFrom:
+      - configMapRef: {name: environment-config}
+      - configMapRef: {name: ledger-db-config}
+    probes:
+      livenessProbe:
+        httpGet: {path: /healthy, port: 8080}
+        initialDelaySeconds: 120
+        periodSeconds: 5
+        timeoutSeconds: 10
+      readinessProbe:
+        httpGet: {path: /ready, port: 8080}
+        initialDelaySeconds: 60
+        periodSeconds: 5
+        timeoutSeconds: 10
+      startupProbe:
+        httpGet: {path: /healthy, port: 8080}
+        failureThreshold: 30
+        periodSeconds: 10
+    resources:
+      limits: {cpu: 500m, memory: 512Mi}
+      requests: {cpu: 100m, memory: 256Mi}
+
+databases:
+  accounts-db:
+    image: accounts-db
+    team: accounts
+    configMapName: accounts-db-config
+    config:
+      POSTGRES_DB: accounts-db
+      POSTGRES_USER: accounts-admin
+      POSTGRES_PASSWORD: ${REDACTED_SECRET}
+      ACCOUNTS_DB_URI: postgresql://accounts-admin:accounts-pwd@accounts-db:5432/accounts-db
+    resources:
+      limits: {cpu: 250m, memory: 512Mi}
+      requests: {cpu: 100m, memory: 128Mi}
+  ledger-db:
+    image: ledger-db
+    team: ledger
+    configMapName: ledger-db-config
+    config:
+      POSTGRES_DB: postgresdb
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: ${REDACTED_SECRET}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://ledger-db:5432/postgresdb
+      SPRING_DATASOURCE_USERNAME: admin
+      SPRING_DATASOURCE_PASSWORD: password
+    resources:
+      limits: {cpu: 250m, memory: 1Gi}
+      requests: {cpu: 100m, memory: 256Mi}

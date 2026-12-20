@@ -1,0 +1,45 @@
+---
+- name: Install k3s (all-in-one)
+  hosts: k3s
+  become: true
+  vars:
+    k3s_version: "v1.31.4+k3s1"
+
+  tasks:
+    - name: Check if k3s already installed
+      stat:
+        path: /usr/local/bin/k3s
+      register: k3s_binary
+
+    - name: Download k3s install script
+      get_url:
+        url: https://get.k3s.io
+        dest: /tmp/k3s-install.sh
+        mode: '0755'
+      when: not k3s_binary.stat.exists
+
+    - name: Install k3s
+      shell: /tmp/k3s-install.sh
+      environment:
+        INSTALL_K3S_VERSION: "{{ k3s_version }}"
+        INSTALL_K3S_EXEC: "--write-kubeconfig-mode 644"
+      when: not k3s_binary.stat.exists
+
+    - name: Wait for k3s to be ready
+      wait_for:
+        path: /etc/rancher/k3s/k3s.yaml
+        timeout: 60
+
+    - name: Wait for node to report Ready
+      shell: /usr/local/bin/k3s kubectl get nodes
+      register: node_status
+      until: "'Ready' in node_status.stdout"
+      retries: 10
+      delay: 5
+      changed_when: false
+
+    - name: Fetch kubeconfig to local machine
+      fetch:
+        src: /etc/rancher/k3s/k3s.yaml
+        dest: ./kubeconfig-k3s-node.yaml
+        flat: true

@@ -1,0 +1,66 @@
+---
+- name: Настройка узла k3s (доступ к gitlab.local, доверие CA, аудит)
+  hosts: k3s
+  become: true
+  vars:
+    gitlab_ip: 192.168.1.168
+  tasks:
+    - name: Запись gitlab.local в /etc/hosts (нужна containerd на узле)
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '\sgitlab\.local$'
+        line: "{{ gitlab_ip }} gitlab.local"
+
+    - name: Сертификат GitLab в системное хранилище доверия
+      ansible.builtin.copy:
+        src: files/gitlab.local.crt
+        dest: /usr/local/share/ca-certificates/gitlab.local.crt
+        mode: "0644"
+      notify: [update ca certificates, restart k3s]
+
+    - name: Убрать старый сертификат под IP-именем
+      ansible.builtin.file:
+        path: /usr/local/share/ca-certificates/gitlab.192.168.1.168.crt
+        state: absent
+      notify: [update ca certificates, restart k3s]
+
+    - name: Убрать устаревший registries.yaml (ссылался на IP, не используется)
+      ansible.builtin.file:
+        path: /etc/rancher/k3s/registries.yaml
+        state: absent
+      notify: restart k3s
+
+    - name: Каталог drop-in конфигов k3s
+      ansible.builtin.file:
+        path: /etc/rancher/k3s/config.yaml.d
+        state: directory
+        mode: "0755"
+
+    - name: Политика аудита kube-apiserver
+      ansible.builtin.copy:
+        src: files/audit-policy.yaml
+        dest: /var/lib/rancher/k3s/server/audit.yaml
+        mode: "0644"
+      notify: restart k3s
+
+    - name: Включение аудита (аргументы kube-apiserver)
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/config.yaml.d/audit.yaml
+        mode: "0644"
+        content: |
+          kube-apiserver-arg:
+            - "audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log"
+            - "audit-policy-file=/var/lib/rancher/k3s/server/audit.yaml"
+            - "audit-log-maxage=30"
+            - "audit-log-maxbackup=5"
+            - "audit-log-maxsize=100"
+      notify: restart k3s
+
+  handlers:
+    - name: update ca certificates
+      ansible.builtin.command: update-ca-certificates
+
+    - name: restart k3s
+      ansible.builtin.systemd:
+        name: k3s
+        state: restarted

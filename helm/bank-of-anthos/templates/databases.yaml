@@ -1,0 +1,103 @@
+{{- range $name, $db := .Values.databases }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $db.configMapName }}
+  labels:
+    app: {{ $name }}
+    {{- include "boa.labels" $ | nindent 4 }}
+data:
+  {{- toYaml $db.config | nindent 2 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    app: {{ $name }}
+    tier: db
+    team: {{ $db.team }}
+    {{- include "boa.labels" $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: tcp
+      port: 5432
+      targetPort: 5432
+  selector:
+    app: {{ $name }}
+    application: bank-of-anthos
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    app: {{ $name }}
+    tier: db
+    team: {{ $db.team }}
+    {{- include "boa.labels" $ | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}
+  selector:
+    matchLabels:
+      app: {{ $name }}
+      application: bank-of-anthos
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+        application: bank-of-anthos
+        tier: db
+        team: {{ $db.team }}
+    spec:
+      serviceAccountName: bank-of-anthos
+      {{- with $.Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: postgres
+          image: "{{ $.Values.global.imageRegistry }}/{{ $db.image }}:{{ $.Values.global.imageTag }}"
+          imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
+          ports:
+            - containerPort: 5432
+          envFrom:
+            - configMapRef:
+                name: environment-config
+            - configMapRef:
+                name: {{ $db.configMapName }}
+            - configMapRef:
+                name: demo-data-config
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"]
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            {{- toYaml $db.resources | nindent 12 }}
+          volumeMounts:
+            - name: postgresdb
+              mountPath: /var/lib/postgresql/data
+              subPath: postgres
+      {{- if not $.Values.persistence.enabled }}
+      volumes:
+        - name: postgresdb
+          emptyDir: {}
+      {{- end }}
+  {{- if $.Values.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: postgresdb
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with $.Values.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $.Values.persistence.size }}
+  {{- end }}
+{{- end }}

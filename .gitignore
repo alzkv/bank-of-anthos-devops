@@ -1,0 +1,4 @@
+infra/opentofu/.terraform/
+infra/opentofu/*.tfstate*
+infra/ansible/kubeconfig*
+*.key

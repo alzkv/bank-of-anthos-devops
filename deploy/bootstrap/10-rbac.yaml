@@ -1,0 +1,71 @@
+# ServiceAccount'ы в namespace gitlab-runner
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: gitlab-runner, namespace: gitlab-runner}   # менеджер раннера
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: gitlab-job, namespace: gitlab-runner}      # job-поды build/test, прав нет
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: gitlab-deploy, namespace: gitlab-runner}   # job-поды staging/prod
+---
+# Менеджер раннера: создание job-подов и работа с ними
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: gitlab-runner-jobs, namespace: gitlab-runner}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/exec", "pods/attach"]
+    verbs: ["create", "get", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "get", "update", "delete"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: gitlab-runner-jobs, namespace: gitlab-runner}
+subjects:
+  - {kind: ServiceAccount, name: gitlab-runner, namespace: gitlab-runner}
+roleRef: {kind: Role, name: gitlab-runner-jobs, apiGroup: rbac.authorization.k8s.io}
+---
+# Деплой: права только в staging и prod
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: deploy-role, namespace: staging}
+rules:
+  - apiGroups: ["", "apps"]
+    resources: ["deployments", "services", "configmaps", "secrets", "statefulsets", "persistentvolumeclaims", "pods", "serviceaccounts", "replicasets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: gitlab-deploy-staging, namespace: staging}
+subjects:
+  - {kind: ServiceAccount, name: gitlab-deploy, namespace: gitlab-runner}
+roleRef: {kind: Role, name: deploy-role, apiGroup: rbac.authorization.k8s.io}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: deploy-role, namespace: prod}
+rules:
+  - apiGroups: ["", "apps"]
+    resources: ["deployments", "services", "configmaps", "secrets", "statefulsets", "persistentvolumeclaims", "pods", "serviceaccounts", "replicasets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: gitlab-deploy-prod, namespace: prod}
+subjects:
+  - {kind: ServiceAccount, name: gitlab-deploy, namespace: gitlab-runner}
+roleRef: {kind: Role, name: deploy-role, apiGroup: rbac.authorization.k8s.io}

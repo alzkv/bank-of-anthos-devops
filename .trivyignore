@@ -1,0 +1,9 @@
+# CVE-2026-47884: spring-webmvc 6.2.x, RCE через XsltView.
+# Фикс только в Spring Framework 7 (Spring Boot 4) - мажорное обновление вне рамок проекта.
+# XSLT/XsltView в сервисах не используется (grep по src/services пуст).
+CVE-2026-47884
+
+# CVE-2026-47890: spring-webmvc 6.2.x, повреждение потока в Server-Sent Events.
+# Фикс только в Spring Framework 7 (Spring Boot 4).
+# SseEmitter / text/event-stream / ServerSentEvent в сервисах не используются (grep по src/services пуст).
+CVE-2026-47890

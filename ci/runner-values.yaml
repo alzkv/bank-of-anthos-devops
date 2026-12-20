@@ -1,0 +1,23 @@
+# runnerToken передаётся отдельно (helm ... --set runnerToken=${REDACTED_SECRET}
+gitlabUrl: https://gitlab.local
+concurrent: 2
+
+rbac:
+  create: false
+
+serviceAccount:
+  create: false
+  name: gitlab-runner
+
+runners:
+  config: |
+    [[runners]]
+      request_concurrency = 2
+      [runners.kubernetes]
+        namespace = "gitlab-runner"
+        service_account = "gitlab-job"
+        service_account_overwrite_allowed = "^gitlab-deploy$"
+        image = "alpine:3.20"
+        privileged = false
+
+certsSecretName: gitlab-ca-cert

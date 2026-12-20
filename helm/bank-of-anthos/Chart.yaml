@@ -1,0 +1,6 @@
+apiVersion: v2
+name: bank-of-anthos
+description: Bank of Anthos microservices (DO14 Final)
+type: application
+version: 0.1.0
+appVersion: "0.6.11"

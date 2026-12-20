@@ -1,0 +1,167 @@
+stages:
+  - build
+  - test
+  - scan
+  - staging
+  - prod
+
+resolve_tag:
+  stage: .pre
+  image:
+    name: alpine/git:latest
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - |
+      git config --global --add safe.directory "$CI_PROJECT_DIR"
+      SHA=$(git log -1 --format=%H -- src/services)
+      echo "SERVICES_TAG=$(git rev-parse --short=8 "$SHA")" > tag.env
+      cat tag.env
+  artifacts:
+    reports:
+      dotenv: tag.env
+
+build_image:
+  stage: build
+  image:
+    name: registry.gitlab.com/gitlab-ci-utils/container-images/kaniko:debug
+    entrypoint: [""]
+  dependencies:
+    - resolve_tag
+  rules:
+    - changes:
+        - src/services/**/*
+  parallel:
+    matrix:
+      - SERVICE: [frontend, userservice, contacts, accounts-db, ledger-db, ledgerwriter, balancereader, transactionhistory]
+  retry:
+    max: 2
+    when: runner_system_failure
+  before_script:
+    - mkdir -p /kaniko/.docker /kaniko/ssl/certs
+    - cp "$GITLAB_CA_CERT" /kaniko/ssl/certs/additional-ca-cert-bundle.crt
+    - echo "{\"auths\":{\"$CI_REGISTRY\":{\"auth\":\"$(printf "%s:%s" "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')\"}}}" > /kaniko/.docker/config.json
+  script:
+    - CONTEXT=$(dirname "$(find src/services -type f -path "*/${SERVICE}/Dockerfile")")
+    - echo "Building $SERVICE from $CONTEXT"
+    - >-
+      /kaniko/executor
+      --context "$CI_PROJECT_DIR/$CONTEXT"
+      --dockerfile "$CI_PROJECT_DIR/$CONTEXT/Dockerfile"
+      --destination "$CI_REGISTRY_IMAGE/$SERVICE:$SERVICES_TAG"
+      --cache=true
+      --cache-repo "$CI_REGISTRY_IMAGE/cache"
+
+test_java:
+  stage: test
+  image: maven:3.9-eclipse-temurin-17
+  rules:
+    - changes:
+        - src/services/**/*
+  parallel:
+    matrix:
+      - SERVICE: [ledgerwriter, balancereader, transactionhistory]
+  script:
+    - cd src/services/ledger/$SERVICE
+    - mvn -B test
+
+test_python:
+  stage: test
+  image: python:3.14-slim
+  rules:
+    - changes:
+        - src/services/**/*
+  parallel:
+    matrix:
+      - SERVICE_PATH: [accounts/contacts, accounts/userservice, frontend]
+  variables:
+    UV_PROJECT_ENVIRONMENT: /tmp/venv
+  script:
+    - pip install -q uv
+    - cd src/services/$SERVICE_PATH
+    - uv sync --frozen
+    - uv run --frozen --with pytest --with pytest-cov pytest -v
+
+.deploy:
+  image: keayuo/deploy-tools:1.0
+  dependencies:
+    - resolve_tag
+  variables:
+    KUBERNETES_SERVICE_ACCOUNT_OVERWRITE: gitlab-deploy
+  script:
+    - >-
+      helm upgrade --install boa src/helm/bank-of-anthos
+      -n "$NAMESPACE"
+      -f "src/helm/bank-of-anthos/values-${NAMESPACE}.yaml"
+      --set jwt.create=false
+      --set global.imageRegistry="$CI_REGISTRY_IMAGE"
+      --set global.imageTag="$SERVICES_TAG"
+      --atomic
+      --wait --timeout 15m
+    - kubectl get pods -n "$NAMESPACE"
+    - >-
+      curl -fsS --retry 10 --retry-delay 10 --retry-connrefused -o /dev/null
+      "http://frontend.${NAMESPACE}.svc.cluster.local/login"
+
+staging:
+  extends: .deploy
+  stage: staging
+  environment:
+    name: staging
+    url: http://192.168.122.82:30080
+  variables:
+    NAMESPACE: staging
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+
+prod:
+  extends: .deploy
+  stage: prod
+  environment:
+    name: production
+    url: http://192.168.122.82:30081
+  variables:
+    NAMESPACE: prod
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+      when: manual
+
+trivy_scan:
+  stage: scan
+  image:
+    name: docker.io/aquasec/trivy:0.75.0
+    entrypoint: [""]
+  dependencies:
+    - resolve_tag
+  variables:
+    GIT_STRATEGY: fetch
+    GIT_DEPTH: "1"
+    TRIVY_USERNAME: $CI_REGISTRY_USER
+    TRIVY_PASSWORD: $CI_REGISTRY_PASSWORD
+  rules:
+    - changes:
+        - src/services/**/*
+      allow_failure: false
+    - when: manual
+      allow_failure: true
+  before_script:
+    - cat /etc/ssl/certs/ca-certificates.crt "$GITLAB_CA_CERT" > /tmp/ca-bundle.crt
+    - export SSL_CERT_FILE=/tmp/ca-bundle.crt
+    - trivy --version
+    - trivy image --download-db-only
+  script:
+    - |
+      FAILED=0
+      for SVC in frontend userservice contacts accounts-db ledger-db ledgerwriter balancereader transactionhistory; do
+        echo "=== $SVC ==="
+        trivy image --skip-db-update --ignorefile .trivyignore --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 -o "report-$SVC.txt" "$CI_REGISTRY_IMAGE/$SVC:$SERVICES_TAG" || FAILED=1
+        grep "Total:" "report-$SVC.txt" || echo "HIGH/CRITICAL с доступным исправлением не найдено"
+      done
+      exit $FAILED
+  artifacts:
+    when: always
+    paths:
+      - report-*.txt
+    expire_in: 1 week
+

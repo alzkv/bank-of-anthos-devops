@@ -1,0 +1,108 @@
+{{- range $name, $svc := .Values.services }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    app: {{ $name }}
+    tier: {{ $svc.tier }}
+    team: {{ $svc.team }}
+    {{- include "boa.labels" $ | nindent 4 }}
+spec:
+  type: {{ $svc.service.type }}
+  ports:
+    - name: http
+      port: {{ $svc.service.port }}
+      targetPort: http
+      {{- if and (eq $svc.service.type "NodePort") $svc.service.nodePort }}
+      nodePort: {{ $svc.service.nodePort }}
+      {{- end }}
+  selector:
+    app: {{ $name }}
+    application: bank-of-anthos
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    app: {{ $name }}
+    tier: {{ $svc.tier }}
+    team: {{ $svc.team }}
+    {{- include "boa.labels" $ | nindent 4 }}
+spec:
+  replicas: {{ $svc.replicas | default 1 }}
+  selector:
+    matchLabels:
+      app: {{ $name }}
+      application: bank-of-anthos
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+        application: bank-of-anthos
+        tier: {{ $svc.tier }}
+        team: {{ $svc.team }}
+    spec:
+      serviceAccountName: bank-of-anthos
+      {{- with $.Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        fsGroup: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: {{ $name }}
+          image: "{{ $.Values.global.imageRegistry }}/{{ $svc.image }}:{{ $.Values.global.imageTag }}"
+          imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ $svc.port }}
+          env:
+            - name: VERSION
+              value: {{ $.Chart.AppVersion | quote }}
+            - name: PORT
+              value: {{ $svc.port | quote }}
+            - name: ENABLE_TRACING
+              value: "false"
+            - name: LOG_LEVEL
+              value: {{ $.Values.global.logLevel | quote }}
+            {{- with $svc.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          envFrom:
+            {{- toYaml $svc.envFrom | nindent 12 }}
+          {{- toYaml $svc.probes | nindent 10 }}
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: keys
+              mountPath: /tmp/.ssh
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: keys
+          secret:
+            secretName: jwt-key
+            items:
+              {{- if $svc.needsPrivateKey }}
+              - key: jwtRS256.key
+                path: ${REDACTED_SECRET}
+              {{- end }}
+              - key: jwtRS256.key.pub
+                path: publickey
+{{- end }}

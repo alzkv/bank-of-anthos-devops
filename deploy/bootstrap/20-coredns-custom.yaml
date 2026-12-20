@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-custom
+  namespace: kube-system
+data:
+  gitlab.server: |
+    gitlab.local:53 {
+        errors
+        hosts {
+            192.168.1.168 gitlab.local
+        }
+        cache 30
+    }
